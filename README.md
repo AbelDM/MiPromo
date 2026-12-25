@@ -81,17 +81,9 @@ supabase/
    ```bash
    flutter create . --org pe.mipromo --project-name mi_promo
    ```
-2. Instala las dependencias:
+2. En Supabase, asegúrate de haber ejecutado `supabase/schema.sql` y el parche `supabase/rls_onboarding_y_storage.sql` (para permitir búsquedas de onboarding y subidas a los buckets `fotos_perfil` y `galeria_recuerdos`).
+3. Instala las dependencias y ejecuta la app (ya conectada mediante `lib/core/config/supabase_config.dart`):
    ```bash
    flutter pub get
-   ```
-3. Ejecuta en emulador o celular (incluye datos de prueba realistas de un colegio en Perú):
-   ```bash
    flutter run
    ```
-4. **(Opcional) Conectar con Supabase:**
-   - Ejecuta el archivo `supabase/schema.sql` en el **SQL Editor** de tu proyecto en Supabase.
-   - Lanza la app pasando tus credenciales:
-     ```bash
-     flutter run --dart-define=SUPABASE_URL=https://tu-proyecto.supabase.co --dart-define=SUPABASE_ANON_KEY=tu_anon_key
-     ```

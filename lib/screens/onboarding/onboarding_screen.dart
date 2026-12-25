@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../models/models.dart';
 import '../../services/app_state.dart';
-import '../../services/mock_data.dart';
 
-/// Flujo guiado obligatorio:
+/// Flujo guiado obligatorio conectado a Supabase:
 /// Colegio -> Año de egreso -> Nombre de la Promoción -> Sección (ej. 5to "A")
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -17,15 +17,20 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   int _step = 0;
 
-  final _colegioCtrl = TextEditingController(
-    text: MockData.colegios.first.nombre,
-  );
-  final _ciudadCtrl = TextEditingController(
-    text: MockData.colegios.first.ciudad,
-  );
-  final _anioCtrl = TextEditingController(text: '2006');
-  final _promoCtrl = TextEditingController(text: 'Bodas de Porcelana 2006');
+  final _colegioCtrl = TextEditingController();
+  final _ciudadCtrl = TextEditingController(text: 'Lima, Perú');
+  final _anioCtrl = TextEditingController();
+  final _promoCtrl = TextEditingController();
   final _seccionCtrl = TextEditingController(text: '5to "A"');
+
+  List<Colegio> _colegiosEncontrados = [];
+  bool _buscandoColegios = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarColegios('');
+  }
 
   @override
   void dispose() {
@@ -37,30 +42,72 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     super.dispose();
   }
 
-  void _siguiente() {
+  Future<void> _cargarColegios(String query) async {
+    setState(() => _buscandoColegios = true);
+    final res = await context.read<AppState>().buscarColegios(query);
+    if (!mounted) return;
+    setState(() {
+      _colegiosEncontrados = res;
+      _buscandoColegios = false;
+    });
+  }
+
+  Future<void> _siguiente() async {
+    if (_step == 0 && _colegioCtrl.text.trim().length < 3) {
+      _showMsg('Ingresa el nombre de tu colegio.');
+      return;
+    }
+    if (_step == 1) {
+      final anio = int.tryParse(_anioCtrl.text.trim());
+      if (anio == null || anio < 1940 || anio > 2100) {
+        _showMsg('Ingresa un año de egreso válido (ej. 2006).');
+        return;
+      }
+    }
+    if (_step == 2 && _promoCtrl.text.trim().isEmpty) {
+      _promoCtrl.text = 'Promoción ${_anioCtrl.text.trim()}';
+    }
     if (_step < 3) {
       setState(() => _step += 1);
       return;
     }
 
+    if (_seccionCtrl.text.trim().isEmpty) {
+      _showMsg('Ingresa tu sección (ej. 5to "A").');
+      return;
+    }
+
     final anio = int.tryParse(_anioCtrl.text.trim()) ?? DateTime.now().year;
-    final esDelegadoNuevo = context.read<AppState>().completeOnboarding(
-          nombreColegio: _colegioCtrl.text,
-          ciudadColegio: _ciudadCtrl.text,
-          anioEgreso: anio,
-          nombrePromo: _promoCtrl.text,
-          nombreSeccion: _seccionCtrl.text,
-        );
+    final state = context.read<AppState>();
+    final esDelegadoNuevo = await state.completeOnboarding(
+      nombreColegio: _colegioCtrl.text,
+      ciudadColegio: _ciudadCtrl.text,
+      anioEgreso: anio,
+      nombrePromo: _promoCtrl.text,
+      nombreSeccion: _seccionCtrl.text,
+    );
+
+    if (!mounted) return;
+    if (esDelegadoNuevo == null) {
+      _showMsg(state.errorMessage ?? 'Ocurrió un error al registrar tu sección.');
+      return;
+    }
 
     final msg = esDelegadoNuevo
         ? '¡Creaste tu sección! Ahora eres el primer Delegado.'
         : 'Solicitud enviada. Tu Delegado confirmará tu ingreso pronto.';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    _showMsg(msg);
+  }
+
+  void _showMsg(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final isBusy = context.select<AppState, bool>((s) => s.isBusy);
+
     final titulos = [
       '1. ¿Cuál es tu Colegio?',
       '2. Año de egreso',
@@ -73,7 +120,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         title: const Text('Encuentra tu Promoción'),
         actions: [
           TextButton(
-            onPressed: () => context.read<AppState>().logout(),
+            onPressed: isBusy ? null : () => context.read<AppState>().logout(),
             child: const Text(
               'Salir',
               style: TextStyle(color: Colors.white70),
@@ -87,7 +134,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Indicador de progreso jerárquico
               Row(
                 children: List.generate(4, (index) {
                   final activo = index <= _step;
@@ -125,7 +171,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   if (_step > 0) ...[
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: () => setState(() => _step -= 1),
+                        onPressed:
+                            isBusy ? null : () => setState(() => _step -= 1),
                         child: const Text('Atrás'),
                       ),
                     ),
@@ -134,10 +181,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
-                      onPressed: _siguiente,
-                      child: Text(
-                        _step < 3 ? 'Siguiente' : 'Unirme o crear sección',
-                      ),
+                      onPressed: isBusy ? null : _siguiente,
+                      child: isBusy
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              _step < 3
+                                  ? 'Siguiente'
+                                  : 'Unirme o crear sección',
+                            ),
                     ),
                   ),
                 ],
@@ -159,8 +217,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           children: [
             TextField(
               controller: _colegioCtrl,
+              onChanged: _cargarColegios,
               decoration: const InputDecoration(
-                labelText: 'Nombre del colegio',
+                labelText: 'Busca o escribe el nombre de tu colegio',
+                hintText: 'Ej. I.E. Emblemática Ricardo Palma',
                 prefixIcon: Icon(Icons.school_outlined),
               ),
             ),
@@ -174,26 +234,34 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Text(
-              'Colegios sugeridos:',
-              style: textTheme.labelMedium,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: MockData.colegios.map((col) {
-                return ActionChip(
-                  label: Text(col.nombre),
-                  onPressed: () {
-                    setState(() {
-                      _colegioCtrl.text = col.nombre;
-                      _ciudadCtrl.text = col.ciudad;
-                    });
-                  },
-                );
-              }).toList(),
-            ),
+            if (_buscandoColegios)
+              const LinearProgressIndicator()
+            else if (_colegiosEncontrados.isNotEmpty) ...[
+              Text(
+                'Colegios registrados en MiPromo:',
+                style: textTheme.labelMedium,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _colegiosEncontrados.map((col) {
+                  return ActionChip(
+                    label: Text('${col.nombre} (${col.ciudad})'),
+                    onPressed: () {
+                      setState(() {
+                        _colegioCtrl.text = col.nombre;
+                        _ciudadCtrl.text = col.ciudad;
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+            ] else
+              Text(
+                'Si tu colegio aún no aparece, escríbelo arriba y lo crearemos automáticamente.',
+                style: textTheme.bodySmall,
+              ),
           ],
         );
       case 1:
@@ -211,7 +279,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Usamos el año de egreso para agrupar a todas las secciones de tu promoción.',
+              'Usamos el año de egreso para agrupar todas las secciones de tu promoción.',
               style: textTheme.bodySmall,
             ),
           ],
@@ -230,7 +298,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Aparecerá en la portada de tu Anuario Vivo junto al nombre de tu colegio.',
+              'Si la promoción de ese año ya existe en tu colegio, nos uniremos a ella automáticamente.',
               style: textTheme.bodySmall,
             ),
           ],
@@ -249,7 +317,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
-              children: ['5to "A"', '5to "B"', '5to "C"'].map((sec) {
+              children: ['5to "A"', '5to "B"', '5to "C"', '5to "D"'].map((sec) {
                 return ChoiceChip(
                   label: Text(sec),
                   selected: _seccionCtrl.text.trim() == sec,
@@ -276,7 +344,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Si la sección ya existe (como 5to "A" o 5to "B" de 2006), tu solicitud quedará pendiente hasta que el Delegado te apruebe. Si creas una sección nueva (ej. 5to "C"), te conviertes automáticamente en su primer Delegado.',
+                      'Si la sección ya existe, tu solicitud quedará pendiente hasta que el Delegado te apruebe. Si eres el primero en crearla, te conviertes automáticamente en Delegado aprobado.',
                       style: textTheme.bodySmall,
                     ),
                   ),

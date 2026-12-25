@@ -11,6 +11,7 @@ class PendingApprovalScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final textTheme = Theme.of(context).textTheme;
+    final rechazado = state.isRejected;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,41 +40,62 @@ class PendingApprovalScreen extends StatelessWidget {
                     children: [
                       Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: const BoxDecoration(
-                          color: AppColors.statusPendingBg,
+                        decoration: BoxDecoration(
+                          color: rechazado
+                              ? AppColors.statusDeclinedBg
+                              : AppColors.statusPendingBg,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
-                          Icons.hourglass_top_rounded,
+                        child: Icon(
+                          rechazado
+                              ? Icons.block_rounded
+                              : Icons.hourglass_top_rounded,
                           size: 40,
-                          color: AppColors.statusPending,
+                          color: rechazado
+                              ? AppColors.statusDeclined
+                              : AppColors.statusPending,
                         ),
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'Solicitud en revisión',
+                        rechazado
+                            ? 'Solicitud no aprobada'
+                            : 'Solicitud en revisión',
                         style: textTheme.headlineSmall,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Para cuidar la privacidad de ${state.colegioActual.nombre} (${state.promocionActual.anioEgreso}), un Delegado de ${state.miSeccion?.nombreSeccion ?? "tu sección"} debe confirmar que perteneces a la promoción.',
+                        rechazado
+                            ? 'El Delegado de la sección no pudo confirmar tu ingreso. Si crees que es un error, comunícate con un compañero de tu promoción.'
+                            : 'Para cuidar la privacidad de ${state.colegioActual.nombre} (${state.promocionActual.anioEgreso}), un Delegado de ${state.miSeccion?.nombreSeccion ?? "tu sección"} debe confirmar que perteneces a la promoción.',
                         textAlign: TextAlign.center,
                         style: textTheme.bodyMedium?.copyWith(
                           color: AppColors.textSecondary,
                         ),
                       ),
                       const SizedBox(height: 20),
-                      ElevatedButton.icon(
-                        onPressed: () =>
-                            state.simulateDelegadoApprovalForCurrentUser(),
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Simular aprobación (Demo)'),
-                      ),
+                      if (!rechazado)
+                        ElevatedButton.icon(
+                          onPressed: state.isBusy
+                              ? null
+                              : () => state.refreshWorkspace(),
+                          icon: state.isBusy
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded),
+                          label: const Text('Comprobar aprobación'),
+                        ),
                       const SizedBox(height: 10),
                       TextButton(
                         onPressed: () => state.logout(),
-                        child: const Text('Volver al inicio'),
+                        child: const Text('Cerrar sesión'),
                       ),
                     ],
                   ),

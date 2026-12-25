@@ -1,60 +1,67 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/models.dart';
-import 'mock_data.dart';
+import 'supabase_repository.dart';
 
-/// Estado global ligero de MiPromo (Provider).
-/// En esta Fase 1 (MVP) opera sobre datos de prueba realistas y está preparado
-/// para conectarse a Supabase manteniendo exactamente las mismas entidades.
+/// Estado global de MiPromo conectado a Supabase (Auth, PostgREST y Storage).
 class AppState extends ChangeNotifier {
+  final SupabaseRepository _repo = SupabaseRepository();
+
+  bool _initializing = true;
+  bool _busy = false;
+  String? _errorMessage;
+
   bool _isAuthenticated = false;
   bool _needsOnboarding = false;
 
-  late Colegio _colegioActual;
-  late Promocion _promocionActual;
-  late List<Seccion> _secciones;
-  late List<Usuario> _usuarios;
-  late List<MiembroSeccion> _miembros;
-  late List<Evento> _eventos;
-  late List<AsistenciaEvento> _asistencias;
-  late List<Recuerdo> _recuerdos;
+  Colegio? _colegioActual;
+  Promocion? _promocionActual;
+  List<Seccion> _secciones = [];
+  List<Usuario> _usuarios = [];
+  List<MiembroSeccion> _miembros = [];
+  List<Evento> _eventos = [];
+  List<AsistenciaEvento> _asistencias = [];
+  List<Recuerdo> _recuerdos = [];
 
   Usuario? _usuarioActual;
   String? _seccionActualId;
 
-  AppState() {
-    _loadMockData();
-  }
-
-  void _loadMockData() {
-    _colegioActual = MockData.colegios.first;
-    _promocionActual = MockData.promocionDemo;
-    _secciones = List<Seccion>.from(MockData.seccionesDemo);
-    _usuarios = List<Usuario>.from(MockData.usuariosDemo);
-    _miembros = List<MiembroSeccion>.from(MockData.miembrosDemo);
-    _eventos = List<Evento>.from(MockData.eventosDemo);
-    _asistencias = List<AsistenciaEvento>.from(MockData.asistenciasDemo);
-    _recuerdos = List<Recuerdo>.from(MockData.recuerdosDemo);
-  }
-
-  // Getters principales
+  // Getters de estado
+  bool get isInitializing => _initializing;
+  bool get isBusy => _busy;
+  String? get errorMessage => _errorMessage;
   bool get isAuthenticated => _isAuthenticated;
   bool get needsOnboarding => _needsOnboarding;
   bool get isPendingApproval =>
       _usuarioActual?.estadoVerificacion == EstadoVerificacion.pendiente;
+  bool get isRejected =>
+      _usuarioActual?.estadoVerificacion == EstadoVerificacion.rechazado;
 
-  Colegio get colegioActual => _colegioActual;
-  Promocion get promocionActual => _promocionActual;
+  Colegio get colegioActual =>
+      _colegioActual ??
+      const Colegio(id: '', nombre: 'Mi Colegio', ciudad: 'Perú');
+
+  Promocion get promocionActual =>
+      _promocionActual ??
+      Promocion(
+        id: '',
+        colegioId: '',
+        anioEgreso: DateTime.now().year,
+        nombrePromo: 'Mi Promoción',
+      );
+
   List<Seccion> get secciones => List.unmodifiable(_secciones);
   Usuario? get usuarioActual => _usuarioActual;
 
   Seccion? get miSeccion {
     if (_seccionActualId == null) return null;
-    try {
-      return _secciones.firstWhere((s) => s.id == _seccionActualId);
-    } catch (_) {
-      return _secciones.isNotEmpty ? _secciones.first : null;
+    for (final s in _secciones) {
+      if (s.id == _seccionActualId) return s;
     }
+    return _secciones.isNotEmpty ? _secciones.first : null;
   }
 
   bool get esDelegado {
@@ -68,149 +75,192 @@ class AppState extends ChangeNotifier {
   List<Evento> get eventos => List.unmodifiable(_eventos);
   List<Recuerdo> get recuerdos => List.unmodifiable(_recuerdos);
 
-  /// Ingreso rápido como Delegado demo (Abel Daza — 5to "A") para probar todo el MVP.
-  void loginAsDemoDelegado() {
-    _loadMockData();
-    _usuarioActual = _usuarios.firstWhere((u) => u.id == 'usr-1');
-    _seccionActualId = 'sec-5a';
-    _isAuthenticated = true;
-    _needsOnboarding = false;
+  void clearError() {
+    _errorMessage = null;
     notifyListeners();
   }
 
-  /// Ingreso rápido como exalumno estándar (Fiorella Huamán — 5to "A").
-  void loginAsDemoMiembro() {
-    _loadMockData();
-    _usuarioActual = _usuarios.firstWhere((u) => u.id == 'usr-2');
-    _seccionActualId = 'sec-5a';
-    _isAuthenticated = true;
-    _needsOnboarding = false;
-    notifyListeners();
+  String _formatError(Object e) {
+    if (e is AuthException) return e.message;
+    if (e is PostgrestException) return e.message;
+    if (e is StorageException) return e.message;
+    return e.toString().replaceFirst('Exception: ', '');
   }
 
-  /// Inicio de sesión / registro con correo y contraseña que lleva al Onboarding jerárquico.
-  void registerWithEmail({
+  // ===========================================================================
+  // INICIALIZACIÓN Y SESIÓN
+  // ===========================================================================
+
+  Future<void> initializeSession() async {
+    _initializing = true;
+    notifyListeners();
+
+    try {
+      if (_repo.currentAuthUser != null) {
+        _isAuthenticated = true;
+        await _loadWorkspaceInternal();
+      } else {
+        _isAuthenticated = false;
+      }
+    } catch (e) {
+      _errorMessage = _formatError(e);
+    } finally {
+      _initializing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshWorkspace() async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      await _loadWorkspaceInternal();
+    } catch (e) {
+      _errorMessage = _formatError(e);
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadWorkspaceInternal() async {
+    final data = await _repo.cargarWorkspaceActual();
+    _usuarioActual = data.usuarioActual;
+    _needsOnboarding = data.needsOnboarding;
+    _colegioActual = data.colegio;
+    _promocionActual = data.promocion;
+    _seccionActualId = data.miSeccionId;
+    _secciones = List<Seccion>.from(data.secciones);
+    _usuarios = List<Usuario>.from(data.usuarios);
+    _miembros = List<MiembroSeccion>.from(data.miembros);
+    _eventos = List<Evento>.from(data.eventos);
+    _asistencias = List<AsistenciaEvento>.from(data.asistencias);
+    _recuerdos = List<Recuerdo>.from(data.recuerdos);
+  }
+
+  // ===========================================================================
+  // AUTENTICACIÓN
+  // ===========================================================================
+
+  Future<bool> registerWithEmail({
     required String nombreCompleto,
     required String correo,
-  }) {
-    final nuevoId = 'usr-${DateTime.now().millisecondsSinceEpoch}';
-    final nuevoUsuario = Usuario(
-      id: nuevoId,
-      nombreCompleto: nombreCompleto.trim(),
-      correo: correo.trim(),
-      estadoVerificacion: EstadoVerificacion.pendiente,
-      mostrarOcupacion: true,
-      mostrarCiudad: true,
-      mostrarWhatsapp: false,
-    );
-    _usuarios.add(nuevoUsuario);
-    _usuarioActual = nuevoUsuario;
-    _isAuthenticated = true;
-    _needsOnboarding = true;
+    required String password,
+  }) async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      _usuarioActual = await _repo.signUp(
+        nombreCompleto: nombreCompleto,
+        correo: correo,
+        password: password,
+      );
+      _isAuthenticated = true;
+      _needsOnboarding = true;
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> loginWithEmail({
+    required String correo,
+    required String password,
+  }) async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _repo.signIn(correo: correo, password: password);
+      _isAuthenticated = true;
+      await _loadWorkspaceInternal();
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      await _repo.signOut();
+    } catch (_) {
+      // Limpia el estado local incluso si no hay conexión
+    }
+    _isAuthenticated = false;
+    _needsOnboarding = false;
+    _usuarioActual = null;
+    _colegioActual = null;
+    _promocionActual = null;
+    _seccionActualId = null;
+    _secciones = [];
+    _usuarios = [];
+    _miembros = [];
+    _eventos = [];
+    _asistencias = [];
+    _recuerdos = [];
+    _errorMessage = null;
     notifyListeners();
   }
 
-  /// Completa el flujo jerárquico: Colegio -> Año -> Promoción -> Sección.
-  /// Si la sección ya existe, el usuario queda en estado `pendiente`.
-  /// Si no existe, se crea y el usuario se convierte automáticamente en el primer Delegado.
-  bool completeOnboarding({
+  // ===========================================================================
+  // ONBOARDING JERÁRQUICO
+  // ===========================================================================
+
+  Future<List<Colegio>> buscarColegios([String query = '']) async {
+    try {
+      return await _repo.buscarColegios(query);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Devuelve `true` si creó una sección nueva (aprobado como Delegado),
+  /// `false` si se unió a una existente (estado pendiente), o `null` si hubo error.
+  Future<bool?> completeOnboarding({
     required String nombreColegio,
     required String ciudadColegio,
     required int anioEgreso,
     required String nombrePromo,
     required String nombreSeccion,
-  }) {
-    final user = _usuarioActual;
-    if (user == null) return false;
+  }) async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
 
-    final seccionNormalizada = nombreSeccion.trim().toLowerCase();
-    final seccionExistente = _secciones.where((s) {
-      final mismoAnio = _promocionActual.anioEgreso == anioEgreso;
-      final mismoColegio = _colegioActual.nombre.toLowerCase() ==
-          nombreColegio.trim().toLowerCase();
-      return mismoColegio &&
-          mismoAnio &&
-          s.nombreSeccion.toLowerCase() == seccionNormalizada;
-    }).toList();
-
-    if (seccionExistente.isNotEmpty) {
-      // Sección existente -> queda pendiente hasta aprobación del Delegado
-      final sec = seccionExistente.first;
-      _seccionActualId = sec.id;
-      _miembros.add(
-        MiembroSeccion(
-          id: 'm-${DateTime.now().millisecondsSinceEpoch}',
-          usuarioId: user.id,
-          seccionId: sec.id,
-          rol: RolSeccion.miembro,
-        ),
-      );
-      _updateUserInList(
-        user.copyWith(estadoVerificacion: EstadoVerificacion.pendiente),
-      );
-      _needsOnboarding = false;
-      notifyListeners();
-      return false; // Quedó pendiente
-    } else {
-      // Sección nueva -> el usuario la crea y se vuelve primer Delegado
-      _colegioActual = Colegio(
-        id: 'col-${DateTime.now().millisecondsSinceEpoch}',
-        nombre: nombreColegio.trim(),
-        ciudad: ciudadColegio.trim().isEmpty
-            ? 'Lima, Perú'
-            : ciudadColegio.trim(),
-        verificado: false,
-      );
-      _promocionActual = Promocion(
-        id: 'promo-$anioEgreso',
-        colegioId: _colegioActual.id,
+    try {
+      final result = await _repo.completarOnboarding(
+        nombreColegio: nombreColegio,
+        ciudadColegio: ciudadColegio,
         anioEgreso: anioEgreso,
-        nombrePromo: nombrePromo.trim(),
+        nombrePromo: nombrePromo,
+        nombreSeccion: nombreSeccion,
       );
-      final nuevaSeccion = Seccion(
-        id: 'sec-${DateTime.now().millisecondsSinceEpoch}',
-        promocionId: _promocionActual.id,
-        nombreSeccion: nombreSeccion.trim(),
-        delegadoUserId: user.id,
-      );
-      _secciones.add(nuevaSeccion);
-      _seccionActualId = nuevaSeccion.id;
-      _miembros.add(
-        MiembroSeccion(
-          id: 'm-${DateTime.now().millisecondsSinceEpoch}',
-          usuarioId: user.id,
-          seccionId: nuevaSeccion.id,
-          rol: RolSeccion.delegado,
-        ),
-      );
-      _updateUserInList(
-        user.copyWith(estadoVerificacion: EstadoVerificacion.aprobado),
-      );
-      _needsOnboarding = false;
+      await _loadWorkspaceInternal();
+      return result.creadoComoDelegado;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return null;
+    } finally {
+      _busy = false;
       notifyListeners();
-      return true; // Aprobado automáticamente como primer Delegado
     }
   }
 
-  /// Permite simular que el Delegado aprobó al usuario (solo para pruebas en demo).
-  void simulateDelegadoApprovalForCurrentUser() {
-    final user = _usuarioActual;
-    if (user == null) return;
-    _updateUserInList(
-      user.copyWith(estadoVerificacion: EstadoVerificacion.aprobado),
-    );
-    notifyListeners();
-  }
-
-  void logout() {
-    _isAuthenticated = false;
-    _needsOnboarding = false;
-    _usuarioActual = null;
-    _seccionActualId = null;
-    notifyListeners();
-  }
-
-  // --- Directorio / Anuario ---
+  // ===========================================================================
+  // ANUARIO
+  // ===========================================================================
 
   List<Usuario> getCompanerosPorSeccion(String seccionId) {
     final userIds = _miembros
@@ -235,18 +285,19 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // --- Eventos y RSVP ---
+  // ===========================================================================
+  // EVENTOS Y ASISTENCIA
+  // ===========================================================================
 
   EstadoAsistencia? getMiAsistencia(String eventoId) {
     final user = _usuarioActual;
     if (user == null) return null;
-    try {
-      return _asistencias
-          .firstWhere((a) => a.eventoId == eventoId && a.usuarioId == user.id)
-          .estado;
-    } catch (_) {
-      return null;
+    for (final a in _asistencias) {
+      if (a.eventoId == eventoId && a.usuarioId == user.id) {
+        return a.estado;
+      }
     }
+    return null;
   }
 
   int countAsistencia(String eventoId, EstadoAsistencia estado) {
@@ -255,103 +306,216 @@ class AppState extends ChangeNotifier {
         .length;
   }
 
-  void setAsistencia(String eventoId, EstadoAsistencia estado) {
+  Future<void> setAsistencia(String eventoId, EstadoAsistencia estado) async {
     final user = _usuarioActual;
     if (user == null) return;
+
+    // Actualización optimista para respuesta inmediata
     _asistencias.removeWhere(
       (a) => a.eventoId == eventoId && a.usuarioId == user.id,
     );
     _asistencias.add(
       AsistenciaEvento(
-        id: 'a-${DateTime.now().millisecondsSinceEpoch}',
+        id: 'tmp-${DateTime.now().millisecondsSinceEpoch}',
         eventoId: eventoId,
         usuarioId: user.id,
         estado: estado,
       ),
     );
     notifyListeners();
+
+    try {
+      await _repo.guardarAsistencia(eventoId: eventoId, estado: estado);
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      await _loadWorkspaceInternal();
+      notifyListeners();
+    }
   }
 
-  // --- Galería de Recuerdos ---
+  Future<bool> crearEvento({
+    required String titulo,
+    required DateTime fecha,
+    required String lugar,
+    required String descripcion,
+  }) async {
+    final promo = _promocionActual;
+    if (promo == null) return false;
+
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final nuevo = await _repo.crearEvento(
+        promocionId: promo.id,
+        seccionId: _seccionActualId,
+        titulo: titulo,
+        fecha: fecha,
+        lugar: lugar,
+        descripcion: descripcion,
+      );
+      _eventos.add(nuevo);
+      _eventos.sort((a, b) => a.fecha.compareTo(b.fecha));
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  // ===========================================================================
+  // GALERÍA DE RECUERDOS (COMPRESIÓN + STORAGE `galeria_recuerdos`)
+  // ===========================================================================
 
   List<Recuerdo> getRecuerdosPorCategoria(CategoriaRecuerdo? categoria) {
     if (categoria == null) return List.unmodifiable(_recuerdos);
     return _recuerdos.where((r) => r.categoria == categoria).toList();
   }
 
-  void agregarRecuerdo({
+  Future<bool> subirRecuerdo({
+    required File file,
     required CategoriaRecuerdo categoria,
     required String descripcionCorta,
     required int anioFoto,
-    String? localFilePath,
-    String? imagenUrl,
-  }) {
+  }) async {
     final user = _usuarioActual;
-    if (user == null) return;
-    final nuevo = Recuerdo(
-      id: 'rec-${DateTime.now().millisecondsSinceEpoch}',
-      promocionId: _promocionActual.id,
-      seccionId: _seccionActualId,
-      usuarioId: user.id,
-      autorNombre: user.nombreCompleto,
-      imagenUrl: imagenUrl ??
-          'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=800&q=75',
-      categoria: categoria,
-      descripcionCorta: descripcionCorta.trim(),
-      anioFoto: anioFoto,
-      localFilePath: localFilePath,
-    );
-    _recuerdos.insert(0, nuevo);
+    final promo = _promocionActual;
+    if (user == null || promo == null) return false;
+
+    _busy = true;
+    _errorMessage = null;
     notifyListeners();
+
+    try {
+      final nuevo = await _repo.subirRecuerdo(
+        file: file,
+        promocionId: promo.id,
+        seccionId: _seccionActualId,
+        categoria: categoria,
+        descripcionCorta: descripcionCorta,
+        anioFoto: anioFoto,
+        autorNombre: user.nombreCompleto,
+      );
+      _recuerdos.insert(0, nuevo);
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
   }
 
-  // --- Perfil y Control de Privacidad ---
+  // ===========================================================================
+  // PERFIL, PRIVACIDAD Y STORAGE `fotos_perfil`
+  // ===========================================================================
 
-  void actualizarPerfil({
+  Future<bool> subirFotoPerfil({
+    required File file,
+    required bool esFotoEscolar,
+  }) async {
+    final user = _usuarioActual;
+    if (user == null) return false;
+
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final url = await _repo.subirFotoPerfil(
+        file: file,
+        esFotoEscolar: esFotoEscolar,
+      );
+      final actualizado = esFotoEscolar
+          ? user.copyWith(fotoEscolarUrl: url)
+          : user.copyWith(fotoActualUrl: url);
+      _updateUserInList(actualizado);
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> actualizarPerfil({
     required String nombreCompleto,
     String? ocupacion,
     String? ciudadActual,
     String? whatsapp,
-    String? fotoActualUrl,
-    String? fotoEscolarUrl,
+  }) async {
+    final user = _usuarioActual;
+    if (user == null) return false;
+
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final actualizado = await _repo.actualizarPerfil(
+        nombreCompleto: nombreCompleto,
+        ocupacion: ocupacion,
+        ciudadActual: ciudadActual,
+        whatsapp: whatsapp,
+        mostrarOcupacion: user.mostrarOcupacion,
+        mostrarCiudad: user.mostrarCiudad,
+        mostrarWhatsapp: user.mostrarWhatsapp,
+      );
+      _updateUserInList(actualizado);
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> togglePrivacidad({
     bool? mostrarOcupacion,
     bool? mostrarCiudad,
     bool? mostrarWhatsapp,
-  }) {
+  }) async {
     final user = _usuarioActual;
     if (user == null) return;
-    final actualizado = user.copyWith(
-      nombreCompleto: nombreCompleto.trim(),
-      ocupacion: ocupacion?.trim(),
-      ciudadActual: ciudadActual?.trim(),
-      whatsapp: whatsapp?.trim(),
-      fotoActualUrl: fotoActualUrl,
-      fotoEscolarUrl: fotoEscolarUrl,
+
+    final optimista = user.copyWith(
       mostrarOcupacion: mostrarOcupacion,
       mostrarCiudad: mostrarCiudad,
       mostrarWhatsapp: mostrarWhatsapp,
     );
-    _updateUserInList(actualizado);
+    _updateUserInList(optimista);
+    notifyListeners();
+
+    try {
+      final guardado = await _repo.actualizarPerfil(
+        nombreCompleto: optimista.nombreCompleto,
+        ocupacion: optimista.ocupacion,
+        ciudadActual: optimista.ciudadActual,
+        whatsapp: optimista.whatsapp,
+        mostrarOcupacion: optimista.mostrarOcupacion,
+        mostrarCiudad: optimista.mostrarCiudad,
+        mostrarWhatsapp: optimista.mostrarWhatsapp,
+      );
+      _updateUserInList(guardado);
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      _updateUserInList(user);
+    }
     notifyListeners();
   }
 
-  void togglePrivacidad({
-    bool? mostrarOcupacion,
-    bool? mostrarCiudad,
-    bool? mostrarWhatsapp,
-  }) {
-    final user = _usuarioActual;
-    if (user == null) return;
-    final actualizado = user.copyWith(
-      mostrarOcupacion: mostrarOcupacion,
-      mostrarCiudad: mostrarCiudad,
-      mostrarWhatsapp: mostrarWhatsapp,
-    );
-    _updateUserInList(actualizado);
-    notifyListeners();
-  }
-
-  // --- Panel de Delegado ---
+  // ===========================================================================
+  // PANEL DE DELEGADO
+  // ===========================================================================
 
   List<Usuario> get solicitudesPendientes {
     final secId = _seccionActualId;
@@ -369,36 +533,74 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  void resolverSolicitud(String usuarioId, {required bool aprobar}) {
-    final idx = _usuarios.indexWhere((u) => u.id == usuarioId);
-    if (idx == -1) return;
-    _usuarios[idx] = _usuarios[idx].copyWith(
-      estadoVerificacion: aprobar
-          ? EstadoVerificacion.aprobado
-          : EstadoVerificacion.rechazado,
-    );
+  Future<bool> resolverSolicitud(
+    String usuarioId, {
+    required bool aprobar,
+  }) async {
+    _busy = true;
+    _errorMessage = null;
     notifyListeners();
+
+    try {
+      await _repo.resolverSolicitud(usuarioId: usuarioId, aprobar: aprobar);
+      final idx = _usuarios.indexWhere((u) => u.id == usuarioId);
+      if (idx != -1) {
+        _usuarios[idx] = _usuarios[idx].copyWith(
+          estadoVerificacion: aprobar
+              ? EstadoVerificacion.aprobado
+              : EstadoVerificacion.rechazado,
+        );
+      }
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
   }
 
-  void actualizarDatosPromocionYSeccion({
+  Future<bool> actualizarDatosPromocionYSeccion({
     required String nombrePromo,
     required String himnoOCancion,
     required String tutorNombre,
-  }) {
-    _promocionActual = _promocionActual.copyWith(
-      nombrePromo: nombrePromo.trim(),
-      himnoOCancion: himnoOCancion.trim(),
-    );
-    final secId = _seccionActualId;
-    if (secId != null) {
-      final idx = _secciones.indexWhere((s) => s.id == secId);
-      if (idx != -1) {
-        _secciones[idx] = _secciones[idx].copyWith(
-          tutorNombre: tutorNombre.trim(),
-        );
-      }
-    }
+  }) async {
+    final promo = _promocionActual;
+    if (promo == null) return false;
+
+    _busy = true;
+    _errorMessage = null;
     notifyListeners();
+
+    try {
+      await _repo.actualizarDatosPromocionYSeccion(
+        promocionId: promo.id,
+        nombrePromo: nombrePromo,
+        himnoOCancion: himnoOCancion,
+        seccionId: _seccionActualId,
+        tutorNombre: tutorNombre,
+      );
+      _promocionActual = promo.copyWith(
+        nombrePromo: nombrePromo.trim(),
+        himnoOCancion: himnoOCancion.trim(),
+      );
+      if (_seccionActualId != null) {
+        final idx = _secciones.indexWhere((s) => s.id == _seccionActualId);
+        if (idx != -1) {
+          _secciones[idx] = _secciones[idx].copyWith(
+            tutorNombre: tutorNombre.trim(),
+          );
+        }
+      }
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
   }
 
   void _updateUserInList(Usuario updated) {

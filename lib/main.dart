@@ -12,7 +12,7 @@ import 'services/supabase_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SupabaseService.initializeIfConfigured();
+  await SupabaseService.initialize();
   runApp(const MiPromoApp());
 }
 
@@ -22,7 +22,7 @@ class MiPromoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider<AppState>(
-      create: (_) => AppState(),
+      create: (_) => AppState()..initializeSession(),
       child: MaterialApp(
         title: AppConstants.appName,
         debugShowCheckedModeBanner: false,
@@ -40,13 +40,21 @@ class _AppRouter extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
 
+    if (state.isInitializing) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     if (!state.isAuthenticated) {
       return const AuthScreen();
     }
     if (state.needsOnboarding) {
       return const OnboardingScreen();
     }
-    if (state.isPendingApproval) {
+    if (state.isPendingApproval || state.isRejected) {
       return const PendingApprovalScreen();
     }
     return const MainShell();

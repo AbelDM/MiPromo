@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/models.dart';
 import '../../services/app_state.dart';
-import '../../services/image_compression_service.dart';
 import '../../widgets/memory_card.dart';
 
 class GaleriaScreen extends StatefulWidget {
@@ -26,8 +25,8 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
       text: '${context.read<AppState>().promocionActual.anioEgreso}',
     );
     var categoria = CategoriaRecuerdo.epocaEscolar;
-    String? compressedPath;
-    var comprimiendo = false;
+    File? selectedFile;
+    var subiendo = false;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -57,12 +56,22 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Las fotos se comprimen automáticamente en tu equipo para ahorrar datos móviles.',
+                      'La foto se comprime automáticamente antes de subirla a Supabase para ahorrar tus datos móviles.',
                       style: Theme.of(ctx).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 16),
+                    if (selectedFile != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: Image.file(selectedFile!, fit: BoxFit.cover),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     OutlinedButton.icon(
-                      onPressed: comprimiendo
+                      onPressed: subiendo
                           ? null
                           : () async {
                               final picker = ImagePicker();
@@ -70,26 +79,14 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                                 source: ImageSource.gallery,
                               );
                               if (picked == null) return;
-                              setSheetState(() => comprimiendo = true);
-                              final compressed =
-                                  await ImageCompressionService.compressImage(
-                                File(picked.path),
+                              setSheetState(
+                                () => selectedFile = File(picked.path),
                               );
-                              setSheetState(() {
-                                compressedPath = compressed.path;
-                                comprimiendo = false;
-                              });
                             },
-                      icon: comprimiendo
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.photo_library_outlined),
+                      icon: const Icon(Icons.photo_library_outlined),
                       label: Text(
-                        compressedPath != null
-                            ? 'Foto lista y comprimida ✓ (cambiar)'
+                        selectedFile != null
+                            ? 'Cambiar foto seleccionada'
                             : 'Elegir foto de mi galería',
                       ),
                     ),
@@ -101,9 +98,12 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                             label: const Center(child: Text('Época escolar')),
                             selected:
                                 categoria == CategoriaRecuerdo.epocaEscolar,
-                            onSelected: (_) => setSheetState(
-                              () => categoria = CategoriaRecuerdo.epocaEscolar,
-                            ),
+                            onSelected: subiendo
+                                ? null
+                                : (_) => setSheetState(
+                                      () => categoria =
+                                          CategoriaRecuerdo.epocaEscolar,
+                                    ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -112,9 +112,12 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                             label: const Center(child: Text('Reencuentros')),
                             selected:
                                 categoria == CategoriaRecuerdo.reencuentros,
-                            onSelected: (_) => setSheetState(
-                              () => categoria = CategoriaRecuerdo.reencuentros,
-                            ),
+                            onSelected: subiendo
+                                ? null
+                                : (_) => setSheetState(
+                                      () => categoria =
+                                          CategoriaRecuerdo.reencuentros,
+                                    ),
                           ),
                         ),
                       ],
@@ -122,6 +125,7 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: anioCtrl,
+                      enabled: !subiendo,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
                         labelText: 'Año aproximado de la foto',
@@ -131,6 +135,7 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: descCtrl,
+                      enabled: !subiendo,
                       maxLength: 100,
                       decoration: const InputDecoration(
                         labelText: 'Descripción corta',
@@ -140,32 +145,77 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
                     ),
                     const SizedBox(height: 12),
                     ElevatedButton.icon(
-                      onPressed: () {
-                        if (descCtrl.text.trim().isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Agrega una breve descripción.'),
-                            ),
-                          );
-                          return;
-                        }
-                        final anio = int.tryParse(anioCtrl.text.trim()) ??
-                            DateTime.now().year;
-                        context.read<AppState>().agregarRecuerdo(
-                              categoria: categoria,
-                              descripcionCorta: descCtrl.text,
-                              anioFoto: anio,
-                              localFilePath: compressedPath,
-                            );
-                        Navigator.of(ctx).pop();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Recuerdo agregado al álbum.'),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.cloud_upload_outlined),
-                      label: const Text('Guardar en el álbum'),
+                      onPressed: subiendo
+                          ? null
+                          : () async {
+                              if (selectedFile == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Primero selecciona una foto de tu galería.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              if (descCtrl.text.trim().isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content:
+                                        Text('Agrega una breve descripción.'),
+                                  ),
+                                );
+                                return;
+                              }
+                              setSheetState(() => subiendo = true);
+                              final anio = int.tryParse(anioCtrl.text.trim()) ??
+                                  DateTime.now().year;
+                              final state = context.read<AppState>();
+                              final ok = await state.subirRecuerdo(
+                                file: selectedFile!,
+                                categoria: categoria,
+                                descripcionCorta: descCtrl.text,
+                                anioFoto: anio,
+                              );
+                              if (!ctx.mounted) return;
+                              if (ok) {
+                                Navigator.of(ctx).pop();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Recuerdo comprimido y guardado en el álbum.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } else {
+                                setSheetState(() => subiendo = false);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        state.errorMessage ??
+                                            'Error al subir la foto.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      icon: subiendo
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.cloud_upload_outlined),
+                      label: Text(
+                        subiendo ? 'Comprimiendo y subiendo...' : 'Guardar en el álbum',
+                      ),
                     ),
                   ],
                 ),
@@ -189,9 +239,7 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
           children: [
             AspectRatio(
               aspectRatio: 4 / 3,
-              child: rec.localFilePath != null
-                  ? Image.file(File(rec.localFilePath!), fit: BoxFit.cover)
-                  : Image.network(rec.imagenUrl, fit: BoxFit.cover),
+              child: Image.network(rec.imagenUrl, fit: BoxFit.cover),
             ),
             Padding(
               padding: const EdgeInsets.all(16),
@@ -284,23 +332,40 @@ class _GaleriaScreenState extends State<GaleriaScreen> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 0.80,
-              ),
-              itemCount: recuerdos.length,
-              itemBuilder: (context, index) {
-                final rec = recuerdos[index];
-                return MemoryCard(
-                  recuerdo: rec,
-                  onTap: () => _mostrarDetalle(context, rec),
-                );
-              },
-            ),
+            child: recuerdos.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Todavía no hay fotos en esta categoría.\n¡Sé el primero en compartir un recuerdo!',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                      ),
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: state.refreshWorkspace,
+                    child: GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: 0.80,
+                      ),
+                      itemCount: recuerdos.length,
+                      itemBuilder: (context, index) {
+                        final rec = recuerdos[index];
+                        return MemoryCard(
+                          recuerdo: rec,
+                          onTap: () => _mostrarDetalle(context, rec),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),

@@ -42,6 +42,60 @@ class Usuario {
     return '${partes.first[0]}${partes.last[0]}'.toUpperCase();
   }
 
+  static EstadoVerificacion parseEstado(String? raw) {
+    switch (raw) {
+      case 'aprobado':
+        return EstadoVerificacion.aprobado;
+      case 'rechazado':
+        return EstadoVerificacion.rechazado;
+      default:
+        return EstadoVerificacion.pendiente;
+    }
+  }
+
+  static String estadoToDb(EstadoVerificacion estado) {
+    switch (estado) {
+      case EstadoVerificacion.aprobado:
+        return 'aprobado';
+      case EstadoVerificacion.rechazado:
+        return 'rechazado';
+      case EstadoVerificacion.pendiente:
+        return 'pendiente';
+    }
+  }
+
+  factory Usuario.fromJson(Map<String, dynamic> json) => Usuario(
+        id: json['id'] as String,
+        nombreCompleto: json['nombre_completo'] as String? ?? '',
+        correo: json['correo'] as String? ?? '',
+        fotoActualUrl: json['foto_actual_url'] as String?,
+        fotoEscolarUrl: json['foto_escolar_url'] as String?,
+        ciudadActual: json['ciudad_actual'] as String?,
+        ocupacion: json['ocupacion'] as String?,
+        telefonoPublico: json['telefono_publico'] as String?,
+        whatsapp: json['whatsapp'] as String?,
+        estadoVerificacion: parseEstado(json['estado_verificacion'] as String?),
+        mostrarOcupacion: json['mostrar_ocupacion'] as bool? ?? true,
+        mostrarCiudad: json['mostrar_ciudad'] as bool? ?? true,
+        mostrarWhatsapp: json['mostrar_whatsapp'] as bool? ?? false,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'nombre_completo': nombreCompleto,
+        'correo': correo,
+        'foto_actual_url': fotoActualUrl,
+        'foto_escolar_url': fotoEscolarUrl,
+        'ciudad_actual': ciudadActual,
+        'ocupacion': ocupacion,
+        'telefono_publico': telefonoPublico,
+        'whatsapp': whatsapp,
+        'estado_verificacion': estadoToDb(estadoVerificacion),
+        'mostrar_ocupacion': mostrarOcupacion,
+        'mostrar_ciudad': mostrarCiudad,
+        'mostrar_whatsapp': mostrarWhatsapp,
+      };
+
   Usuario copyWith({
     String? nombreCompleto,
     String? correo,
@@ -86,4 +140,13 @@ class MiembroSeccion {
     required this.seccionId,
     this.rol = RolSeccion.miembro,
   });
+
+  factory MiembroSeccion.fromJson(Map<String, dynamic> json) => MiembroSeccion(
+        id: json['id'] as String,
+        usuarioId: json['usuario_id'] as String,
+        seccionId: json['seccion_id'] as String,
+        rol: (json['rol'] as String?) == 'delegado'
+            ? RolSeccion.delegado
+            : RolSeccion.miembro,
+      );
 }

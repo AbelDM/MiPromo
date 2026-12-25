@@ -18,7 +18,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _nombreCtrl = TextEditingController();
   final _correoCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  bool _esRegistro = true;
+  bool _esRegistro = false;
   bool _ocultarPassword = true;
 
   @override
@@ -29,23 +29,34 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     final state = context.read<AppState>();
+    bool ok;
     if (_esRegistro) {
-      state.registerWithEmail(
+      ok = await state.registerWithEmail(
         nombreCompleto: _nombreCtrl.text,
         correo: _correoCtrl.text,
+        password: _passwordCtrl.text,
       );
     } else {
-      // En modo demo, iniciar sesión ingresa a la promo de ejemplo
-      state.loginAsDemoDelegado();
+      ok = await state.loginWithEmail(
+        correo: _correoCtrl.text,
+        password: _passwordCtrl.text,
+      );
+    }
+
+    if (!ok && mounted && state.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(state.errorMessage!)),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final isBusy = context.select<AppState, bool>((s) => s.isBusy);
 
     return Scaffold(
       body: SafeArea(
@@ -57,7 +68,6 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Emblema y título "Nostalgia Moderna"
                   Center(
                     child: Container(
                       width: 72,
@@ -99,8 +109,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                   ),
                   const SizedBox(height: 24),
-
-                  // Formulario simple de correo/contraseña
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(20),
@@ -114,22 +122,26 @@ class _AuthScreenState extends State<AuthScreen> {
                                 Expanded(
                                   child: ChoiceChip(
                                     label: const Center(
-                                      child: Text('Crear cuenta'),
+                                      child: Text('Ingresar'),
                                     ),
-                                    selected: _esRegistro,
-                                    onSelected: (_) =>
-                                        setState(() => _esRegistro = true),
+                                    selected: !_esRegistro,
+                                    onSelected: isBusy
+                                        ? null
+                                        : (_) =>
+                                            setState(() => _esRegistro = false),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: ChoiceChip(
                                     label: const Center(
-                                      child: Text('Ingresar'),
+                                      child: Text('Crear cuenta'),
                                     ),
-                                    selected: !_esRegistro,
-                                    onSelected: (_) =>
-                                        setState(() => _esRegistro = false),
+                                    selected: _esRegistro,
+                                    onSelected: isBusy
+                                        ? null
+                                        : (_) =>
+                                            setState(() => _esRegistro = true),
                                   ),
                                 ),
                               ],
@@ -138,6 +150,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             if (_esRegistro) ...[
                               TextFormField(
                                 controller: _nombreCtrl,
+                                enabled: !isBusy,
                                 textCapitalization: TextCapitalization.words,
                                 decoration: const InputDecoration(
                                   labelText: 'Nombre completo',
@@ -156,6 +169,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ],
                             TextFormField(
                               controller: _correoCtrl,
+                              enabled: !isBusy,
                               keyboardType: TextInputType.emailAddress,
                               decoration: const InputDecoration(
                                 labelText: 'Correo electrónico',
@@ -172,6 +186,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 12),
                             TextFormField(
                               controller: _passwordCtrl,
+                              enabled: !isBusy,
                               obscureText: _ocultarPassword,
                               decoration: InputDecoration(
                                 labelText: 'Contraseña',
@@ -196,73 +211,25 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                             const SizedBox(height: 18),
                             ElevatedButton(
-                              onPressed: _submit,
-                              child: Text(
-                                _esRegistro
-                                    ? 'Continuar a mi colegio'
-                                    : 'Iniciar sesión',
-                              ),
+                              onPressed: isBusy ? null : _submit,
+                              child: isBusy
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : Text(
+                                      _esRegistro
+                                          ? 'Registrarme y buscar mi colegio'
+                                          : 'Iniciar sesión',
+                                    ),
                             ),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Accesos rápidos de demostración (MVP)
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppColors.secondarySoft.withAlpha(140),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: AppColors.secondary.withAlpha(110),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.bolt_rounded,
-                              size: 18,
-                              color: Color(0xFF9A6A10),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Probar Demo Perú (sin registro)',
-                              style: textTheme.titleSmall?.copyWith(
-                                color: const Color(0xFF7A530B),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'I.E. Emblemática Ricardo Palma · Promo 2006 (5to "A" y 5to "B")',
-                          style: textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () =>
-                              context.read<AppState>().loginAsDemoDelegado(),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.secondary,
-                            foregroundColor: Colors.white,
-                          ),
-                          icon: const Icon(Icons.verified_user_outlined),
-                          label: const Text('Entrar como Delegado (5to "A")'),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () =>
-                              context.read<AppState>().loginAsDemoMiembro(),
-                          icon: const Icon(Icons.person_outline),
-                          label: const Text('Entrar como Exalumno'),
-                        ),
-                      ],
                     ),
                   ),
                   const SizedBox(height: 18),

@@ -1,10 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../core/constants/app_constants.dart';
+import '../core/config/supabase_config.dart';
 
-/// Capa de inicialización para Supabase.
-/// Si no se pasan SUPABASE_URL y SUPABASE_ANON_KEY vía --dart-define,
-/// la app funciona automáticamente en modo Demo con datos realistas de Perú.
+/// Inicialización y acceso centralizado al cliente de Supabase.
 class SupabaseService {
   SupabaseService._();
 
@@ -12,14 +10,13 @@ class SupabaseService {
 
   static bool get isReady => _initialized;
 
-  static SupabaseClient? get client =>
-      _initialized ? Supabase.instance.client : null;
+  static SupabaseClient get client => Supabase.instance.client;
 
-  static Future<void> initializeIfConfigured() async {
-    if (!AppConstants.isSupabaseConfigured) return;
+  static Future<void> initialize() async {
+    if (_initialized) return;
     await Supabase.initialize(
-      url: AppConstants.supabaseUrl,
-      anonKey: AppConstants.supabaseAnonKey,
+      url: SupabaseConfig.url,
+      anonKey: SupabaseConfig.anonKey,
     );
     _initialized = true;
   }
