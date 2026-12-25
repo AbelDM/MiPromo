@@ -1,0 +1,54 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'core/constants/app_constants.dart';
+import 'core/theme/app_theme.dart';
+import 'screens/auth/auth_screen.dart';
+import 'screens/home/main_shell.dart';
+import 'screens/onboarding/onboarding_screen.dart';
+import 'screens/onboarding/pending_approval_screen.dart';
+import 'services/app_state.dart';
+import 'services/supabase_service.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SupabaseService.initializeIfConfigured();
+  runApp(const MiPromoApp());
+}
+
+class MiPromoApp extends StatelessWidget {
+  const MiPromoApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider<AppState>(
+      create: (_) => AppState(),
+      child: MaterialApp(
+        title: AppConstants.appName,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        home: const _AppRouter(),
+      ),
+    );
+  }
+}
+
+class _AppRouter extends StatelessWidget {
+  const _AppRouter();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+
+    if (!state.isAuthenticated) {
+      return const AuthScreen();
+    }
+    if (state.needsOnboarding) {
+      return const OnboardingScreen();
+    }
+    if (state.isPendingApproval) {
+      return const PendingApprovalScreen();
+    }
+    return const MainShell();
+  }
+}
