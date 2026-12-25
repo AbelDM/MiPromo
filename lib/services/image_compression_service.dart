@@ -19,7 +19,7 @@ class ImageCompressionService {
       final targetPath =
           '${tempDir.path}/mipromo_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-      final XFile? compressed = await FlutterImageCompress.compressAndGetFile(
+      final compressed = await FlutterImageCompress.compressAndGetFile(
         sourceFile.absolute.path,
         targetPath,
         minWidth: AppConstants.maxImageDimension,
