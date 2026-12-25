@@ -22,11 +22,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -40,13 +40,31 @@ jobs:
             flutter create . --platforms=android --org pe.mipromo --project-name mi_promo
           fi
 
-      - name: Ensure INTERNET permission and app label in AndroidManifest.xml
+      - name: Configure AndroidManifest.xml and minSdk
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' "$MANIFEST"
-          fi
-          sed -i 's/android:label="[^"]*"/android:label="MiPromo"/' "$MANIFEST"
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest_path.read_text(encoding="utf-8")
+          if "android.permission.INTERNET" not in text:
+              text = text.replace(
+                  "<application",
+                  '<uses-permission android:name="android.permission.INTERNET"/>\n    <application',
+                  1,
+              )
+          text = re.sub(r'android:label="[^"]*"', 'android:label="MiPromo"', text, count=1)
+          manifest_path.write_text(text, encoding="utf-8")
+
+          for gradle_name in ("android/app/build.gradle.kts", "android/app/build.gradle"):
+              gp = Path(gradle_name)
+              if gp.exists():
+                  g = gp.read_text(encoding="utf-8")
+                  g = g.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
+                  g = g.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
+                  gp.write_text(g, encoding="utf-8")
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
@@ -54,10 +72,11 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Android Release APK & AAB
-        run: |
-          flutter build apk --release
-          flutter build appbundle --release
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Build Android Release AAB
+        run: flutter build appbundle --release
 
       - name: Prepare Android release artifacts
         run: |
