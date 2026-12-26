@@ -19,6 +19,9 @@ class Usuario {
   final bool mostrarCiudad;
   final bool mostrarWhatsapp;
 
+  // Rol global de administrador de la plataforma
+  final bool esAdmin;
+
   const Usuario({
     required this.id,
     required this.nombreCompleto,
@@ -33,6 +36,7 @@ class Usuario {
     this.mostrarOcupacion = true,
     this.mostrarCiudad = true,
     this.mostrarWhatsapp = false, // Desactivado por defecto
+    this.esAdmin = false,
   });
 
   String get iniciales {
@@ -78,6 +82,7 @@ class Usuario {
         mostrarOcupacion: json['mostrar_ocupacion'] as bool? ?? true,
         mostrarCiudad: json['mostrar_ciudad'] as bool? ?? true,
         mostrarWhatsapp: json['mostrar_whatsapp'] as bool? ?? false,
+        esAdmin: json['es_admin'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -94,6 +99,7 @@ class Usuario {
         'mostrar_ocupacion': mostrarOcupacion,
         'mostrar_ciudad': mostrarCiudad,
         'mostrar_whatsapp': mostrarWhatsapp,
+        'es_admin': esAdmin,
       };
 
   Usuario copyWith({
@@ -109,6 +115,7 @@ class Usuario {
     bool? mostrarOcupacion,
     bool? mostrarCiudad,
     bool? mostrarWhatsapp,
+    bool? esAdmin,
   }) {
     return Usuario(
       id: id,
@@ -124,6 +131,7 @@ class Usuario {
       mostrarOcupacion: mostrarOcupacion ?? this.mostrarOcupacion,
       mostrarCiudad: mostrarCiudad ?? this.mostrarCiudad,
       mostrarWhatsapp: mostrarWhatsapp ?? this.mostrarWhatsapp,
+      esAdmin: esAdmin ?? this.esAdmin,
     );
   }
 }

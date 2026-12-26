@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/app_state.dart';
+import '../admin/admin_screen.dart';
 import '../anuario/anuario_screen.dart';
 import '../delegado/delegado_screen.dart';
 import '../galeria/galeria_screen.dart';
@@ -27,6 +28,7 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final esDelegado = state.esDelegado;
+    final esAdmin = state.esAdmin;
     final pendientesCount = state.solicitudesPendientes.length;
 
     final pages = <Widget>[
@@ -35,6 +37,7 @@ class _MainShellState extends State<MainShell> {
       const GaleriaScreen(),
       const PerfilScreen(),
       if (esDelegado) const DelegadoScreen(),
+      if (esAdmin) const AdminScreen(),
     ];
 
     final safeIndex = _selectedIndex >= pages.length ? 0 : _selectedIndex;
@@ -75,6 +78,12 @@ class _MainShellState extends State<MainShell> {
             child: const Icon(Icons.verified_user_rounded),
           ),
           label: 'Delegado',
+        ),
+      if (esAdmin)
+        const NavigationDestination(
+          icon: Icon(Icons.admin_panel_settings_outlined),
+          selectedIcon: Icon(Icons.admin_panel_settings_rounded),
+          label: 'Admin',
         ),
     ];
 

@@ -49,6 +49,18 @@ class PromoWorkspaceData {
   });
 }
 
+class AdminDashboardData {
+  final List<Colegio> colegios;
+  final List<Promocion> promociones;
+  final List<Usuario> usuarios;
+
+  const AdminDashboardData({
+    required this.colegios,
+    required this.promociones,
+    required this.usuarios,
+  });
+}
+
 /// Repositorio real contra Supabase (Auth, PostgREST y Storage).
 class SupabaseRepository {
   SupabaseClient get _db => SupabaseService.client;
@@ -687,5 +699,40 @@ class SupabaseRepository {
         'tutor_nombre': tutorNombre.trim(),
       }).eq('id', seccionId);
     }
+  }
+
+  // ===========================================================================
+  // 6. PANEL GLOBAL DE ADMINISTRADOR
+  // ===========================================================================
+
+  Future<AdminDashboardData> cargarDashboardAdmin() async {
+    final colegiosRaw = await _db.from('colegios').select().order('nombre');
+    final promosRaw = await _db
+        .from('promociones')
+        .select()
+        .order('anio_egreso', ascending: false);
+    final usuariosRaw =
+        await _db.from('usuarios').select().order('created_at', ascending: false);
+
+    return AdminDashboardData(
+      colegios: colegiosRaw
+          .map((e) => Colegio.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      promociones: promosRaw
+          .map((e) => Promocion.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      usuarios: usuariosRaw
+          .map((e) => Usuario.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+    );
+  }
+
+  Future<void> actualizarVerificacionColegio({
+    required String colegioId,
+    required bool verificado,
+  }) async {
+    await _db
+        .from('colegios')
+        .update({'verificado': verificado}).eq('id', colegioId);
   }
 }

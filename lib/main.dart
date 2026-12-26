@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'core/constants/app_constants.dart';
 import 'core/theme/app_theme.dart';
+import 'screens/admin/admin_screen.dart';
 import 'screens/auth/auth_screen.dart';
 import 'screens/home/main_shell.dart';
 import 'screens/onboarding/onboarding_screen.dart';
@@ -51,10 +52,13 @@ class _AppRouter extends StatelessWidget {
     if (!state.isAuthenticated) {
       return const AuthScreen();
     }
+    if (state.esAdmin && state.needsOnboarding) {
+      return const AdminScreen(isStandalone: true);
+    }
     if (state.needsOnboarding) {
       return const OnboardingScreen();
     }
-    if (state.isPendingApproval || state.isRejected) {
+    if (!state.esAdmin && (state.isPendingApproval || state.isRejected)) {
       return const PendingApprovalScreen();
     }
     return const MainShell();

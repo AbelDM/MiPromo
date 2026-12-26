@@ -29,6 +29,11 @@ class AppState extends ChangeNotifier {
   Usuario? _usuarioActual;
   String? _seccionActualId;
 
+  // Estado del Panel de Administración global
+  List<Colegio> _adminColegios = [];
+  List<Promocion> _adminPromociones = [];
+  List<Usuario> _adminUsuarios = [];
+
   // Getters de estado
   bool get isInitializing => _initializing;
   bool get isBusy => _busy;
@@ -39,6 +44,14 @@ class AppState extends ChangeNotifier {
       _usuarioActual?.estadoVerificacion == EstadoVerificacion.pendiente;
   bool get isRejected =>
       _usuarioActual?.estadoVerificacion == EstadoVerificacion.rechazado;
+  bool get esAdmin => _usuarioActual?.esAdmin ?? false;
+
+  List<Colegio> get adminColegios => List.unmodifiable(_adminColegios);
+  List<Promocion> get adminPromociones => List.unmodifiable(_adminPromociones);
+  List<Usuario> get adminUsuarios => List.unmodifiable(_adminUsuarios);
+  List<Usuario> get adminSolicitudesPendientes => _adminUsuarios
+      .where((u) => u.estadoVerificacion == EstadoVerificacion.pendiente)
+      .toList();
 
   Colegio get colegioActual =>
       _colegioActual ??
@@ -137,6 +150,13 @@ class AppState extends ChangeNotifier {
     _eventos = List<Evento>.from(data.eventos);
     _asistencias = List<AsistenciaEvento>.from(data.asistencias);
     _recuerdos = List<Recuerdo>.from(data.recuerdos);
+
+    if (_usuarioActual?.esAdmin ?? false) {
+      final adminData = await _repo.cargarDashboardAdmin();
+      _adminColegios = adminData.colegios;
+      _adminPromociones = adminData.promociones;
+      _adminUsuarios = adminData.usuarios;
+    }
   }
 
   // ===========================================================================
@@ -210,6 +230,9 @@ class AppState extends ChangeNotifier {
     _eventos = [];
     _asistencias = [];
     _recuerdos = [];
+    _adminColegios = [];
+    _adminPromociones = [];
+    _adminUsuarios = [];
     _errorMessage = null;
     notifyListeners();
   }
@@ -551,6 +574,14 @@ class AppState extends ChangeNotifier {
               : EstadoVerificacion.rechazado,
         );
       }
+      final adminIdx = _adminUsuarios.indexWhere((u) => u.id == usuarioId);
+      if (adminIdx != -1) {
+        _adminUsuarios[adminIdx] = _adminUsuarios[adminIdx].copyWith(
+          estadoVerificacion: aprobar
+              ? EstadoVerificacion.aprobado
+              : EstadoVerificacion.rechazado,
+        );
+      }
       return true;
     } catch (e) {
       _errorMessage = _formatError(e);
@@ -592,6 +623,40 @@ class AppState extends ChangeNotifier {
             tutorNombre: tutorNombre.trim(),
           );
         }
+      }
+      return true;
+    } catch (e) {
+      _errorMessage = _formatError(e);
+      return false;
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> toggleVerificarColegio(
+    String colegioId, {
+    required bool verificado,
+  }) async {
+    _busy = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _repo.actualizarVerificacionColegio(
+        colegioId: colegioId,
+        verificado: verificado,
+      );
+      final idx = _adminColegios.indexWhere((c) => c.id == colegioId);
+      if (idx != -1) {
+        final c = _adminColegios[idx];
+        _adminColegios[idx] = Colegio(
+          id: c.id,
+          nombre: c.nombre,
+          ciudad: c.ciudad,
+          logoUrl: c.logoUrl,
+          verificado: verificado,
+        );
       }
       return true;
     } catch (e) {
