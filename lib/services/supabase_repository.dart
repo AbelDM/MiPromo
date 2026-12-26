@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/config/supabase_config.dart';
@@ -26,6 +27,7 @@ class PromoWorkspaceData {
   final bool needsOnboarding;
   final Colegio? colegio;
   final Promocion? promocion;
+  final List<Promocion> promocionesDelColegio;
   final String? miSeccionId;
   final List<Seccion> secciones;
   final List<Usuario> usuarios;
@@ -33,12 +35,14 @@ class PromoWorkspaceData {
   final List<Evento> eventos;
   final List<AsistenciaEvento> asistencias;
   final List<Recuerdo> recuerdos;
+  final List<Publicacion> publicaciones;
 
   const PromoWorkspaceData({
     required this.usuarioActual,
     required this.needsOnboarding,
     this.colegio,
     this.promocion,
+    this.promocionesDelColegio = const [],
     this.miSeccionId,
     this.secciones = const [],
     this.usuarios = const [],
@@ -46,6 +50,7 @@ class PromoWorkspaceData {
     this.eventos = const [],
     this.asistencias = const [],
     this.recuerdos = const [],
+    this.publicaciones = const [],
   });
 }
 
@@ -61,14 +66,16 @@ class AdminDashboardData {
   });
 }
 
-/// Repositorio real contra Supabase (Auth, PostgREST y Storage).
+/// Repositorio real contra Supabase (Auth, Google OAuth, PostgREST y Storage).
 class SupabaseRepository {
   SupabaseClient get _db => SupabaseService.client;
 
   User? get currentAuthUser => _db.auth.currentUser;
 
+  Stream<AuthState> get authStateChanges => _db.auth.onAuthStateChange;
+
   // ===========================================================================
-  // 1. AUTENTICACIÓN
+  // 1. AUTENTICACIÓN (CORREO Y GOOGLE OAUTH)
   // ===========================================================================
 
   Future<Usuario> signUp({
@@ -101,6 +108,7 @@ class SupabaseRepository {
       'mostrar_ocupacion': true,
       'mostrar_ciudad': true,
       'mostrar_whatsapp': false,
+      'rol_global': 'usuario',
     };
 
     final inserted = await _db
@@ -126,14 +134,25 @@ class SupabaseRepository {
       throw Exception('Credenciales inválidas.');
     }
 
-    return _ensureUsuarioPerfil(authUser);
+    return ensureUsuarioPerfil(authUser);
+  }
+
+  /// Inicia el flujo de autenticación con Google vía Supabase Auth OAuth.
+  Future<void> signInWithGoogle() async {
+    await _db.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+      authScreenLaunchMode: LaunchMode.externalApplication,
+    );
   }
 
   Future<void> signOut() async {
     await _db.auth.signOut();
   }
 
-  Future<Usuario> _ensureUsuarioPerfil(User authUser) async {
+  /// Verifica si el usuario autenticado (ej. Google por primera vez) existe en
+  /// `public.usuarios`; si es nuevo, crea su perfil con su nombre y foto de Google.
+  Future<Usuario> ensureUsuarioPerfil(User authUser) async {
     final existing = await _db
         .from('usuarios')
         .select()
@@ -144,9 +163,16 @@ class SupabaseRepository {
       return Usuario.fromJson(existing);
     }
 
-    final fallbackName =
-        (authUser.userMetadata?['nombre_completo'] as String?)?.trim() ??
-            (authUser.email?.split('@').first ?? 'Exalumno');
+    final meta = authUser.userMetadata ?? const <String, dynamic>{};
+    final googleName = (meta['full_name'] as String?)?.trim() ??
+        (meta['name'] as String?)?.trim() ??
+        (meta['nombre_completo'] as String?)?.trim();
+    final fallbackName = (googleName != null && googleName.isNotEmpty)
+        ? googleName
+        : (authUser.email?.split('@').first ?? 'Exalumno');
+
+    final googlePhoto = (meta['avatar_url'] as String?)?.trim() ??
+        (meta['picture'] as String?)?.trim();
 
     final created = await _db
         .from('usuarios')
@@ -154,10 +180,12 @@ class SupabaseRepository {
           'id': authUser.id,
           'nombre_completo': fallbackName,
           'correo': (authUser.email ?? '').toLowerCase(),
+          'foto_actual_url': googlePhoto,
           'estado_verificacion': 'pendiente',
           'mostrar_ocupacion': true,
           'mostrar_ciudad': true,
           'mostrar_whatsapp': false,
+          'rol_global': 'usuario',
         })
         .select()
         .single();
@@ -173,14 +201,14 @@ class SupabaseRepository {
     final trimmed = query.trim();
     final List<dynamic> rows;
     if (trimmed.isEmpty) {
-      rows = await _db.from('colegios').select().order('nombre').limit(20);
+      rows = await _db.from('colegios').select().order('nombre').limit(50);
     } else {
       rows = await _db
           .from('colegios')
           .select()
           .ilike('nombre', '%$trimmed%')
           .order('nombre')
-          .limit(20);
+          .limit(50);
     }
     return rows
         .map((e) => Colegio.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -188,8 +216,10 @@ class SupabaseRepository {
   }
 
   Future<OnboardingResult> completarOnboarding({
+    Colegio? colegioSeleccionado,
     required String nombreColegio,
     required String ciudadColegio,
+    int? anioInicio,
     required int anioEgreso,
     required String nombrePromo,
     required String nombreSeccion,
@@ -207,30 +237,39 @@ class SupabaseRepository {
         : nombrePromo.trim();
     final cleanSeccion = nombreSeccion.trim();
 
-    // 1) Buscar o crear Colegio
-    final colegioMatch = await _db
-        .from('colegios')
-        .select()
-        .ilike('nombre', cleanColegio)
-        .limit(1)
-        .maybeSingle();
-
-    final Map<String, dynamic> colegioRow;
-    if (colegioMatch != null) {
-      colegioRow = Map<String, dynamic>.from(colegioMatch);
+    // 1) Resolver Colegio (seleccionado o búsqueda exacta; creación solo permitida a admin por RLS)
+    Colegio colegio;
+    if (colegioSeleccionado != null) {
+      colegio = colegioSeleccionado;
     } else {
-      final inserted = await _db
+      final colegioMatch = await _db
           .from('colegios')
-          .insert({
-            'nombre': cleanColegio,
-            'ciudad': cleanCiudad,
-            'verificado': false,
-          })
           .select()
-          .single();
-      colegioRow = Map<String, dynamic>.from(inserted);
+          .ilike('nombre', cleanColegio)
+          .limit(1)
+          .maybeSingle();
+
+      if (colegioMatch != null) {
+        colegio = Colegio.fromJson(Map<String, dynamic>.from(colegioMatch));
+      } else {
+        try {
+          final inserted = await _db
+              .from('colegios')
+              .insert({
+                'nombre': cleanColegio,
+                'ciudad': cleanCiudad,
+                'verificado': false,
+              })
+              .select()
+              .single();
+          colegio = Colegio.fromJson(Map<String, dynamic>.from(inserted));
+        } on PostgrestException {
+          throw Exception(
+            'Tu colegio aún no está registrado. Solicita a un Administrador que lo dé de alta o selecciona un colegio de la lista.',
+          );
+        }
+      }
     }
-    final colegio = Colegio.fromJson(colegioRow);
 
     // 2) Buscar o crear Promoción (Colegio + Año)
     final promoMatch = await _db
@@ -248,6 +287,7 @@ class SupabaseRepository {
           .from('promociones')
           .insert({
             'colegio_id': colegio.id,
+            'anio_inicio': anioInicio ?? (anioEgreso - 4),
             'anio_egreso': anioEgreso,
             'nombre_promo': cleanPromo,
           })
@@ -257,7 +297,7 @@ class SupabaseRepository {
     }
     final promocion = Promocion.fromJson(promoRow);
 
-    // 3) Buscar o crear Sección
+    // 3) Buscar o crear Sección (sin límite de secciones por promoción)
     final seccionMatch = await _db
         .from('secciones')
         .select()
@@ -267,7 +307,6 @@ class SupabaseRepository {
         .maybeSingle();
 
     if (seccionMatch != null) {
-      // Sección ya existe -> miembro en estado pendiente
       final seccion = Seccion.fromJson(Map<String, dynamic>.from(seccionMatch));
 
       await _db.from('miembros_seccion').upsert(
@@ -290,7 +329,6 @@ class SupabaseRepository {
         seccion: seccion,
       );
     } else {
-      // Sección nueva -> usuario se convierte en primer Delegado y queda aprobado
       final insertedSeccion = await _db
           .from('secciones')
           .insert({
@@ -326,7 +364,7 @@ class SupabaseRepository {
   }
 
   // ===========================================================================
-  // 3. CARGA COMPLETA DEL WORKSPACE DE LA PROMOCIÓN
+  // 3. CARGA COMPLETA DEL WORKSPACE DE LA PROMOCIÓN Y MUROS
   // ===========================================================================
 
   Future<PromoWorkspaceData> cargarWorkspaceActual() async {
@@ -335,7 +373,7 @@ class SupabaseRepository {
       throw Exception('No hay sesión activa.');
     }
 
-    final usuario = await _ensureUsuarioPerfil(authUser);
+    final usuario = await ensureUsuarioPerfil(authUser);
 
     final miMembresia = await _db
         .from('miembros_seccion')
@@ -353,7 +391,6 @@ class SupabaseRepository {
 
     final miSeccionId = miMembresia['seccion_id'] as String;
 
-    // Cargar sección, promoción y colegio del usuario
     final seccionRow = await _db
         .from('secciones')
         .select()
@@ -397,8 +434,8 @@ class SupabaseRepository {
         ? Colegio.fromJson(Map<String, dynamic>.from(colegioRow))
         : null;
 
-    // Si aún está pendiente o rechazado, no cargamos datos privados de la promo
-    if (usuario.estadoVerificacion != EstadoVerificacion.aprobado) {
+    if (usuario.estadoVerificacion != EstadoVerificacion.aprobado &&
+        !usuario.esAdmin) {
       return PromoWorkspaceData(
         usuarioActual: usuario,
         needsOnboarding: false,
@@ -412,7 +449,19 @@ class SupabaseRepository {
       );
     }
 
-    // Cargar todas las secciones de la promoción
+    // Todas las promociones del colegio ordenadas cronológicamente por año
+    final promosColegioRaw = colegio == null
+        ? <dynamic>[]
+        : await _db
+            .from('promociones')
+            .select()
+            .eq('colegio_id', colegio.id)
+            .order('anio_egreso', ascending: true);
+    final promocionesDelColegio = promosColegioRaw
+        .map((e) => Promocion.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
+    // Todas las secciones de la promoción actual (soporta 16+ sin límite)
     final seccionesRaw = await _db
         .from('secciones')
         .select()
@@ -423,7 +472,6 @@ class SupabaseRepository {
         .toList();
     final seccionIds = secciones.map((s) => s.id).toList();
 
-    // Cargar miembros de esas secciones
     final miembrosRaw = seccionIds.isEmpty
         ? <dynamic>[]
         : await _db
@@ -438,7 +486,6 @@ class SupabaseRepository {
 
     final userIds = miembros.map((m) => m.usuarioId).toSet().toList();
 
-    // Cargar perfiles visibles (RLS garantiza solo misma promoción)
     final usuariosRaw = userIds.isEmpty
         ? <dynamic>[]
         : await _db
@@ -450,7 +497,6 @@ class SupabaseRepository {
         .map((e) => Usuario.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
 
-    // Cargar eventos de la promoción
     final eventosRaw = await _db
         .from('eventos')
         .select()
@@ -461,7 +507,6 @@ class SupabaseRepository {
         .toList();
     final eventoIds = eventos.map((e) => e.id).toList();
 
-    // Cargar asistencias
     final asistenciasRaw = eventoIds.isEmpty
         ? <dynamic>[]
         : await _db
@@ -474,7 +519,6 @@ class SupabaseRepository {
         )
         .toList();
 
-    // Cargar galería de recuerdos
     final recuerdosRaw = await _db
         .from('galeria_recuerdos')
         .select('*, usuarios(nombre_completo)')
@@ -484,11 +528,26 @@ class SupabaseRepository {
         .map((e) => Recuerdo.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
 
+    // Publicaciones visibles del colegio, promociones y mi sección (filtradas por RLS)
+    final publicacionesRaw = colegio == null
+        ? <dynamic>[]
+        : await _db
+            .from('publicaciones')
+            .select('*, usuarios(nombre_completo, foto_actual_url)')
+            .eq('colegio_id', colegio.id)
+            .order('es_fijado', ascending: false)
+            .order('created_at', ascending: false)
+            .limit(100);
+    final publicaciones = publicacionesRaw
+        .map((e) => Publicacion.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
     return PromoWorkspaceData(
       usuarioActual: usuario,
       needsOnboarding: false,
       colegio: colegio,
       promocion: promocion,
+      promocionesDelColegio: promocionesDelColegio,
       miSeccionId: miSeccionId,
       secciones: secciones,
       usuarios: usuarios,
@@ -496,6 +555,7 @@ class SupabaseRepository {
       eventos: eventos,
       asistencias: asistencias,
       recuerdos: recuerdos,
+      publicaciones: publicaciones,
     );
   }
 
@@ -503,8 +563,6 @@ class SupabaseRepository {
   // 4. STORAGE (COMPRESIÓN + SUBIDA) Y TABLAS ASOCIADAS
   // ===========================================================================
 
-  /// Comprime localmente y sube la foto al bucket público `fotos_perfil`,
-  /// guardando la URL pública en `usuarios.foto_actual_url` o `foto_escolar_url`.
   Future<String> subirFotoPerfil({
     required File file,
     required bool esFotoEscolar,
@@ -539,8 +597,32 @@ class SupabaseRepository {
     return publicUrl;
   }
 
-  /// Comprime localmente y sube una foto al bucket público `galeria_recuerdos`,
-  /// registrando la fila en la tabla `galeria_recuerdos`.
+  Future<String> _subirImagenGaleria({
+    required File file,
+    required String carpeta,
+  }) async {
+    final authUser = currentAuthUser;
+    if (authUser == null) throw Exception('Sesión no activa.');
+
+    final compressed = await ImageCompressionService.compressImage(file);
+    final bytes = await compressed.readAsBytes();
+    final path =
+        '$carpeta/${authUser.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+    await _db.storage.from(SupabaseConfig.bucketGaleriaRecuerdos).uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+
+    return _db.storage
+        .from(SupabaseConfig.bucketGaleriaRecuerdos)
+        .getPublicUrl(path);
+  }
+
   Future<Recuerdo> subirRecuerdo({
     required File file,
     required String promocionId,
@@ -553,23 +635,10 @@ class SupabaseRepository {
     final authUser = currentAuthUser;
     if (authUser == null) throw Exception('Sesión no activa.');
 
-    final compressed = await ImageCompressionService.compressImage(file);
-    final bytes = await compressed.readAsBytes();
-    final path =
-        '$promocionId/${authUser.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
-
-    await _db.storage.from(SupabaseConfig.bucketGaleriaRecuerdos).uploadBinary(
-          path,
-          bytes,
-          fileOptions: const FileOptions(
-            contentType: 'image/jpeg',
-            upsert: false,
-          ),
-        );
-
-    final publicUrl = _db.storage
-        .from(SupabaseConfig.bucketGaleriaRecuerdos)
-        .getPublicUrl(path);
+    final publicUrl = await _subirImagenGaleria(
+      file: file,
+      carpeta: promocionId,
+    );
 
     final inserted = await _db
         .from('galeria_recuerdos')
@@ -592,7 +661,61 @@ class SupabaseRepository {
   }
 
   // ===========================================================================
-  // 5. EVENTOS, RSVP, PERFIL Y PANEL DE DELEGADO
+  // 5. SISTEMA DE MUROS (PUBLICACIONES Y ANUNCIOS DEL DELEGADO)
+  // ===========================================================================
+
+  Future<Publicacion> crearPublicacion({
+    required String colegioId,
+    String? promocionId,
+    String? seccionId,
+    required AlcancePublicacion alcance,
+    required TipoPublicacion tipo,
+    required bool esFijado,
+    required String contenido,
+    File? imagenFile,
+    required String autorNombre,
+    String? autorFotoUrl,
+  }) async {
+    final authUser = currentAuthUser;
+    if (authUser == null) throw Exception('Sesión no activa.');
+
+    String? imagenUrl;
+    if (imagenFile != null) {
+      imagenUrl = await _subirImagenGaleria(
+        file: imagenFile,
+        carpeta: 'muros_$colegioId',
+      );
+    }
+
+    final inserted = await _db
+        .from('publicaciones')
+        .insert({
+          'colegio_id': colegioId,
+          'promocion_id': promocionId,
+          'seccion_id': seccionId,
+          'usuario_id': authUser.id,
+          'alcance': Publicacion.alcanceToDb(alcance),
+          'tipo': Publicacion.tipoToDb(tipo),
+          'es_fijado': esFijado,
+          'contenido': contenido.trim(),
+          'imagen_url': imagenUrl,
+        })
+        .select()
+        .single();
+
+    return Publicacion.fromJson(
+      Map<String, dynamic>.from(inserted),
+      autorNombreFallback: autorNombre,
+      autorFotoFallback: autorFotoUrl,
+    );
+  }
+
+  Future<void> eliminarPublicacion(String publicacionId) async {
+    await _db.from('publicaciones').delete().eq('id', publicacionId);
+  }
+
+  // ===========================================================================
+  // 6. EVENTOS, RSVP, PERFIL Y PANEL DE DELEGADO
   // ===========================================================================
 
   Future<void> guardarAsistencia({
@@ -686,23 +809,29 @@ class SupabaseRepository {
     required String promocionId,
     required String nombrePromo,
     required String himnoOCancion,
+    int? anioInicio,
     String? seccionId,
     required String tutorNombre,
+    String? whatsappGroupUrl,
   }) async {
     await _db.from('promociones').update({
       'nombre_promo': nombrePromo.trim(),
       'himno_o_cancion': himnoOCancion.trim(),
+      if (anioInicio != null) 'anio_inicio': anioInicio,
     }).eq('id', promocionId);
 
     if (seccionId != null) {
       await _db.from('secciones').update({
         'tutor_nombre': tutorNombre.trim(),
+        'whatsapp_group_url': (whatsappGroupUrl?.trim().isEmpty ?? true)
+            ? null
+            : whatsappGroupUrl!.trim(),
       }).eq('id', seccionId);
     }
   }
 
   // ===========================================================================
-  // 6. PANEL GLOBAL DE ADMINISTRADOR
+  // 7. PANEL GLOBAL DE ADMINISTRADOR (GESTIÓN COMPLETA DE COLEGIOS)
   // ===========================================================================
 
   Future<AdminDashboardData> cargarDashboardAdmin() async {
@@ -710,7 +839,7 @@ class SupabaseRepository {
     final promosRaw = await _db
         .from('promociones')
         .select()
-        .order('anio_egreso', ascending: false);
+        .order('anio_egreso', ascending: true);
     final usuariosRaw =
         await _db.from('usuarios').select().order('created_at', ascending: false);
 
@@ -725,6 +854,25 @@ class SupabaseRepository {
           .map((e) => Usuario.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
     );
+  }
+
+  Future<Colegio> crearColegio(Colegio colegio) async {
+    final inserted = await _db
+        .from('colegios')
+        .insert(colegio.toJson())
+        .select()
+        .single();
+    return Colegio.fromJson(Map<String, dynamic>.from(inserted));
+  }
+
+  Future<Colegio> actualizarColegio(Colegio colegio) async {
+    final updated = await _db
+        .from('colegios')
+        .update(colegio.toJson())
+        .eq('id', colegio.id)
+        .select()
+        .single();
+    return Colegio.fromJson(Map<String, dynamic>.from(updated));
   }
 
   Future<void> actualizarVerificacionColegio({

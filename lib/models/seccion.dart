@@ -4,6 +4,7 @@ class Seccion {
   final String nombreSeccion;
   final String? tutorNombre;
   final String? delegadoUserId;
+  final String? whatsappGroupUrl;
 
   const Seccion({
     required this.id,
@@ -11,12 +12,14 @@ class Seccion {
     required this.nombreSeccion,
     this.tutorNombre,
     this.delegadoUserId,
+    this.whatsappGroupUrl,
   });
 
   Seccion copyWith({
     String? nombreSeccion,
     String? tutorNombre,
     String? delegadoUserId,
+    String? whatsappGroupUrl,
   }) {
     return Seccion(
       id: id,
@@ -24,15 +27,17 @@ class Seccion {
       nombreSeccion: nombreSeccion ?? this.nombreSeccion,
       tutorNombre: tutorNombre ?? this.tutorNombre,
       delegadoUserId: delegadoUserId ?? this.delegadoUserId,
+      whatsappGroupUrl: whatsappGroupUrl ?? this.whatsappGroupUrl,
     );
   }
 
   factory Seccion.fromJson(Map<String, dynamic> json) => Seccion(
         id: json['id'] as String,
         promocionId: json['promocion_id'] as String,
-        nombreSeccion: json['nombre_seccion'] as String,
+        nombreSeccion: json['nombre_seccion'] as String? ?? '',
         tutorNombre: json['tutor_nombre'] as String?,
         delegadoUserId: json['delegado_user_id'] as String?,
+        whatsappGroupUrl: json['whatsapp_group_url'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -41,5 +46,6 @@ class Seccion {
         'nombre_seccion': nombreSeccion,
         'tutor_nombre': tutorNombre,
         'delegado_user_id': delegadoUserId,
+        'whatsapp_group_url': whatsappGroupUrl,
       };
 }

@@ -10,8 +10,17 @@ import '../../widgets/promo_header_card.dart';
 
 class HomeScreen extends StatelessWidget {
   final VoidCallback onOpenGaleria;
+  final VoidCallback onOpenColegio;
+  final VoidCallback onOpenDelegado;
+  final VoidCallback onOpenAdmin;
 
-  const HomeScreen({super.key, required this.onOpenGaleria});
+  const HomeScreen({
+    super.key,
+    required this.onOpenGaleria,
+    required this.onOpenColegio,
+    required this.onOpenDelegado,
+    required this.onOpenAdmin,
+  });
 
   Future<void> _abrirCrearEvento(BuildContext context) async {
     final tituloCtrl = TextEditingController();
@@ -143,6 +152,23 @@ class HomeScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('MiPromo'),
         actions: [
+          if (state.esDelegado)
+            IconButton(
+              tooltip: 'Panel de Delegado',
+              icon: Badge(
+                isLabelVisible: state.solicitudesPendientes.isNotEmpty,
+                backgroundColor: AppColors.secondary,
+                label: Text('${state.solicitudesPendientes.length}'),
+                child: const Icon(Icons.verified_user_outlined),
+              ),
+              onPressed: onOpenDelegado,
+            ),
+          if (state.esAdmin)
+            IconButton(
+              tooltip: 'Panel Admin',
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              onPressed: onOpenAdmin,
+            ),
           IconButton(
             tooltip: 'Actualizar',
             icon: const Icon(Icons.refresh_rounded),
@@ -155,13 +181,24 @@ class HomeScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: [
-            PromoHeaderCard(
-              colegio: state.colegioActual,
-              promocion: state.promocionActual,
-              seccion: state.miSeccion,
-              esDelegado: state.esDelegado,
+            GestureDetector(
+              onTap: onOpenColegio,
+              child: PromoHeaderCard(
+                colegio: state.colegioActual,
+                promocion: state.promocionActual,
+                seccion: state.miSeccion,
+                esDelegado: state.esDelegado,
+              ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: onOpenColegio,
+              icon: const Icon(Icons.account_balance_outlined, size: 18),
+              label: const Text(
+                'Ver ficha del Colegio y todas las Promociones',
+              ),
+            ),
+            const SizedBox(height: 20),
 
             // Próximos Reencuentros
             Row(

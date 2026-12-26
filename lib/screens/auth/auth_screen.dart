@@ -53,6 +53,16 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Future<void> _loginGoogle() async {
+    final state = context.read<AppState>();
+    final ok = await state.loginWithGoogle();
+    if (!ok && mounted && state.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(state.errorMessage!)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -226,6 +236,43 @@ class _AuthScreenState extends State<AuthScreen> {
                                           ? 'Registrarme y buscar mi colegio'
                                           : 'Iniciar sesión',
                                     ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                const Expanded(child: Divider()),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    'o continúa con',
+                                    style: textTheme.bodySmall,
+                                  ),
+                                ),
+                                const Expanded(child: Divider()),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            OutlinedButton.icon(
+                              onPressed: isBusy ? null : _loginGoogle,
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: AppColors.textPrimary,
+                                side: const BorderSide(
+                                  color: AppColors.divider,
+                                  width: 1.3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.g_mobiledata_rounded,
+                                size: 28,
+                                color: Color(0xFF4285F4),
+                              ),
+                              label: const Text('Continuar con Google'),
                             ),
                           ],
                         ),

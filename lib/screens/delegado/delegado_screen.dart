@@ -14,23 +14,29 @@ class DelegadoScreen extends StatefulWidget {
 
 class _DelegadoScreenState extends State<DelegadoScreen> {
   late TextEditingController _nombrePromoCtrl;
+  late TextEditingController _anioInicioCtrl;
   late TextEditingController _tutorCtrl;
   late TextEditingController _cancionCtrl;
+  late TextEditingController _whatsappGrupoCtrl;
   bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
     _nombrePromoCtrl = TextEditingController();
+    _anioInicioCtrl = TextEditingController();
     _tutorCtrl = TextEditingController();
     _cancionCtrl = TextEditingController();
+    _whatsappGrupoCtrl = TextEditingController();
   }
 
   @override
   void dispose() {
     _nombrePromoCtrl.dispose();
+    _anioInicioCtrl.dispose();
     _tutorCtrl.dispose();
     _cancionCtrl.dispose();
+    _whatsappGrupoCtrl.dispose();
     super.dispose();
   }
 
@@ -38,8 +44,10 @@ class _DelegadoScreenState extends State<DelegadoScreen> {
     if (_initialized) return;
     _initialized = true;
     _nombrePromoCtrl.text = state.promocionActual.nombrePromo;
+    _anioInicioCtrl.text = state.promocionActual.anioInicio?.toString() ?? '';
     _tutorCtrl.text = state.miSeccion?.tutorNombre ?? '';
     _cancionCtrl.text = state.promocionActual.himnoOCancion ?? '';
+    _whatsappGrupoCtrl.text = state.miSeccion?.whatsappGroupUrl ?? '';
   }
 
   @override
@@ -281,6 +289,15 @@ class _DelegadoScreenState extends State<DelegadoScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextField(
+                      controller: _anioInicioCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Año de inicio (para rango ej. 2003 - 2007)',
+                        prefixIcon: Icon(Icons.history_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
                       controller: _tutorCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Profesor(a) tutor(a) de la sección',
@@ -295,6 +312,16 @@ class _DelegadoScreenState extends State<DelegadoScreen> {
                         prefixIcon: Icon(Icons.music_note_outlined),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _whatsappGrupoCtrl,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'Enlace al grupo de WhatsApp de la sección',
+                        hintText: 'https://chat.whatsapp.com/...',
+                        prefixIcon: Icon(Icons.groups_2_outlined),
+                      ),
+                    ),
                     const SizedBox(height: 16),
                     ElevatedButton.icon(
                       onPressed: state.isBusy
@@ -304,7 +331,10 @@ class _DelegadoScreenState extends State<DelegadoScreen> {
                                   await state.actualizarDatosPromocionYSeccion(
                                 nombrePromo: _nombrePromoCtrl.text,
                                 himnoOCancion: _cancionCtrl.text,
+                                anioInicio:
+                                    int.tryParse(_anioInicioCtrl.text.trim()),
                                 tutorNombre: _tutorCtrl.text,
+                                whatsappGroupUrl: _whatsappGrupoCtrl.text,
                               );
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(

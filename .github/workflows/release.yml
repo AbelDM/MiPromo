@@ -54,6 +54,15 @@ jobs:
                   '<uses-permission android:name="android.permission.INTERNET"/>\n    <application',
                   1,
               )
+          if 'android:scheme="pe.mipromo"' not in text:
+              oauth_intent = '''            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pe.mipromo" android:host="login-callback" />
+            </intent-filter>
+        </activity>'''
+              text = text.replace("</activity>", oauth_intent, 1)
           text = re.sub(r'android:label="[^"]*"', 'android:label="MiPromo"', text, count=1)
           manifest_path.write_text(text, encoding="utf-8")
 
@@ -117,6 +126,10 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string MiPromo" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'MiPromo necesita acceso a tu galería para subir fotos de perfil y recuerdos de tu promoción.'" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'MiPromo necesita acceso a tu cámara para tomar fotos de perfil o recuerdos.'" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string pe.mipromo" "$PLIST" || true
 
       - name: Install dependencies
         run: flutter pub get

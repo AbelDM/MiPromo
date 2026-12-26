@@ -17,17 +17,14 @@ class AnuarioScreen extends StatefulWidget {
 class _AnuarioScreenState extends State<AnuarioScreen> {
   String? _selectedSeccionId;
 
-  Future<void> _abrirWhatsApp(
-    BuildContext context, {
-    String? telefono,
-    required String mensaje,
-  }) async {
-    final encoded = Uri.encodeComponent(mensaje);
-    final url = (telefono != null && telefono.isNotEmpty)
-        ? Uri.parse('https://wa.me/$telefono?text=$encoded')
-        : Uri.parse('https://wa.me/?text=$encoded');
-
-    final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
+  Future<void> _abrirEnlace(BuildContext context, String rawUrl) async {
+    final normalized =
+        rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+            ? rawUrl
+            : 'https://$rawUrl';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -35,6 +32,133 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _abrirWhatsApp(
+    BuildContext context, {
+    String? telefono,
+    required String mensaje,
+  }) async {
+    final encoded = Uri.encodeComponent(mensaje);
+    final url = (telefono != null && telefono.isNotEmpty)
+        ? 'https://wa.me/$telefono?text=$encoded'
+        : 'https://wa.me/?text=$encoded';
+    await _abrirEnlace(context, url);
+  }
+
+  /// Selector escalable en cuadrícula compacta + buscador para promociones con 16+ secciones.
+  Future<void> _abrirSelectorSecciones(
+    BuildContext context,
+    List<Seccion> secciones,
+    String activeId,
+    String miSeccionId,
+  ) async {
+    var query = '';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final filtradas = secciones
+                .where(
+                  (s) => s.nombreSeccion
+                      .toLowerCase()
+                      .contains(query.trim().toLowerCase()),
+                )
+                .toList();
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.65,
+              maxChildSize: 0.9,
+              builder: (_, scrollCtrl) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Todas las secciones (${secciones.length})',
+                        style: Theme.of(ctx).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        onChanged: (v) => setSheetState(() => query = v),
+                        decoration: const InputDecoration(
+                          hintText: 'Buscar sección (ej. A, P, 12...)',
+                          prefixIcon: Icon(Icons.search_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: GridView.builder(
+                          controller: scrollCtrl,
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                            childAspectRatio: 2.1,
+                          ),
+                          itemCount: filtradas.length,
+                          itemBuilder: (_, index) {
+                            final sec = filtradas[index];
+                            final selected = sec.id == activeId;
+                            final isMine = sec.id == miSeccionId;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () {
+                                setState(() => _selectedSeccionId = sec.id);
+                                Navigator.of(ctx).pop();
+                              },
+                              child: Container(
+                                alignment: Alignment.center,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? AppColors.primary
+                                      : (isMine
+                                          ? AppColors.secondarySoft
+                                          : AppColors.surface),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: selected
+                                        ? AppColors.primary
+                                        : AppColors.divider,
+                                  ),
+                                ),
+                                child: Text(
+                                  sec.nombreSeccion,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: selected
+                                        ? Colors.white
+                                        : AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -55,6 +179,8 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
     }
 
     final companeros = state.getCompanerosPorSeccion(activeSeccionId);
+    final puedeVerGrupoWhatsApp = state.esMiSeccionAprobada(activeSeccionId) &&
+        (activeSeccion?.whatsappGroupUrl?.isNotEmpty ?? false);
 
     return Scaffold(
       appBar: AppBar(
@@ -62,7 +188,7 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
       ),
       body: Column(
         children: [
-          // Selector rápido de secciones del mismo año
+          // Selector escalable de secciones (soporta 16+ sin saturar)
           Container(
             width: double.infinity,
             color: AppColors.surface,
@@ -70,31 +196,49 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Secciones · Promo ${state.promocionActual.anioEgreso}',
-                  style: textTheme.labelMedium,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Secciones · ${state.promocionActual.rangoAnios}',
+                        style: textTheme.labelMedium,
+                      ),
+                    ),
+                    if (secciones.length > 4)
+                      TextButton.icon(
+                        onPressed: () => _abrirSelectorSecciones(
+                          context,
+                          secciones,
+                          activeSeccionId,
+                          miSeccionId,
+                        ),
+                        icon: const Icon(Icons.apps_rounded, size: 16),
+                        label: Text('Ver todas (${secciones.length})'),
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: secciones.map((sec) {
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 40,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: secciones.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, index) {
+                      final sec = secciones[index];
                       final isSelected = sec.id == activeSeccionId;
                       final isMine = sec.id == miSeccionId;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(
-                            isMine
-                                ? '${sec.nombreSeccion} (Mi sección)'
-                                : sec.nombreSeccion,
-                          ),
-                          selected: isSelected,
-                          onSelected: (_) =>
-                              setState(() => _selectedSeccionId = sec.id),
+                      return ChoiceChip(
+                        label: Text(
+                          isMine
+                              ? '${sec.nombreSeccion} ★'
+                              : sec.nombreSeccion,
                         ),
+                        selected: isSelected,
+                        onSelected: (_) =>
+                            setState(() => _selectedSeccionId = sec.id),
                       );
-                    }).toList(),
+                    },
                   ),
                 ),
                 if (activeSeccion?.tutorNombre != null &&
@@ -110,16 +254,37 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
           ),
           const Divider(height: 1),
 
-          // Botón destacado "Invitar por WhatsApp"
+          // Grupo de WhatsApp privado (visible SOLO para miembros aprobados de su propia sección)
+          if (puedeVerGrupoWhatsApp)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () =>
+                      _abrirEnlace(context, activeSeccion!.whatsappGroupUrl!),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.statusApproved,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.groups_2_outlined),
+                  label: Text(
+                    'Unirme al grupo de WhatsApp (${activeSeccion!.nombreSeccion})',
+                  ),
+                ),
+              ),
+            ),
+
+          // Botón "Invitar compañeros por WhatsApp"
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             child: SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
                 onPressed: () {
                   final texto =
                       '¡Hola! Ya tenemos nuestro Anuario Vivo en MiPromo para '
-                      '${state.colegioActual.nombre} — Promo ${state.promocionActual.anioEgreso} '
+                      '${state.colegioActual.nombre} — Promo ${state.promocionActual.rangoAnios} '
                       '(${activeSeccion?.nombreSeccion ?? ""}). '
                       'Únete aquí para ver nuestras fotos y próximos reencuentros.';
                   _abrirWhatsApp(context, mensaje: texto);
@@ -151,7 +316,6 @@ class _AnuarioScreenState extends State<AnuarioScreen> {
             ),
           ),
 
-          // Lista de compañeros
           Expanded(
             child: companeros.isEmpty
                 ? Center(

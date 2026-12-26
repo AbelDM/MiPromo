@@ -82,7 +82,8 @@ class Usuario {
         mostrarOcupacion: json['mostrar_ocupacion'] as bool? ?? true,
         mostrarCiudad: json['mostrar_ciudad'] as bool? ?? true,
         mostrarWhatsapp: json['mostrar_whatsapp'] as bool? ?? false,
-        esAdmin: json['es_admin'] as bool? ?? false,
+        esAdmin: (json['rol_global'] as String?) == 'admin' ||
+            (json['es_admin'] as bool? ?? false),
       );
 
   Map<String, dynamic> toJson() => {

@@ -3,7 +3,7 @@ description: >-
   MiPromo — Anuario Vivo para exalumnos de colegios. Privacidad por diseño,
   nostalgia moderna y simplicidad, sin algoritmos ni feeds invasivos.
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
